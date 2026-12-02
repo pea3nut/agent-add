@@ -356,7 +356,7 @@ Homepage: https://github.com/openai/codex
 | MCP | https://developers.openai.com/codex/config-basic/ ; https://developers.openai.com/codex/mcp/ ; https://github.com/openai/codex/blob/main/codex-rs/core/config.schema.json | Project `.codex/config.toml`, `[mcp_servers.<name>]`; project configuration is loaded only for trusted projects | Serialize stdio and HTTP entries as TOML, preserving environment variables and HTTP headers. The installer does not grant project trust. |
 | Prompt | https://developers.openai.com/codex/guides/agents-md | `AGENTS.md` at the repository root and in subdirectories | `AGENTS.md` in project root (strategy: `append-with-marker`) |
 | Skill | https://developers.openai.com/codex/skills | Searches `.agents/skills/` at each project level from cwd to the repository root | `.agents/skills/<name>/SKILL.md`; `.codex/skills/` is no longer the current officially recommended path; include name/description frontmatter |
-| Command | https://developers.openai.com/codex/skills | No standalone project command target selected; use project skills | Not supported as an independent asset |
+| Command | https://developers.openai.com/codex/skills | Convert prompt-based commands into manually invoked Skills | `.agents/skills/<name>/SKILL.md` plus `agents/openai.yaml`; invoke as `$<name>` or through `/skills` |
 | Sub-agent | https://developers.openai.com/codex/subagents | Standalone TOML files in project `.codex/agents/`; require name/description/developer_instructions | `.codex/agents/<name>.toml` (strategy: `copy-file`, installDir: `.codex/agents`) |
 
 #### User scope (`--global`)
@@ -366,8 +366,16 @@ Homepage: https://github.com/openai/codex
 | MCP | ✅ | https://developers.openai.com/codex/config-basic/ ; https://developers.openai.com/codex/mcp/ | `~/.codex/config.toml` → `[mcp_servers.<name>]`; stdio/HTTP schema, native options and TOML-preserving merge. |
 | Prompt | ✅ | https://developers.openai.com/codex/guides/agents-md | `~/.codex/AGENTS.md`; update the effective non-empty `AGENTS.override.md` when present rather than an ignored default file. |
 | Skill | ✅ | https://developers.openai.com/codex/skills | `~/.agents/skills/<name>/SKILL.md`; copy the whole bundle. `CODEX_HOME` does **not** relocate this documented `$HOME/.agents/skills` root. |
-| Command | — | — | No independent command-file target selected. |
+| Command | ↪ | https://developers.openai.com/codex/skills | Convert into `~/.agents/skills/<name>/`; independent of `CODEX_HOME`, with no separate command directory. |
 | Sub-agent | ✅ | https://developers.openai.com/codex/subagents | `~/.codex/agents/<name>.toml`; serialize native TOML rather than copy Markdown. `CODEX_HOME` relocates the config/instructions root; do not infer unrelated skill paths from it. |
+
+Codex Command conversion preserves the body, `description` and `argument-hint` after host hints,
+rejects other metadata, and sets `policy.allow_implicit_invocation: false` in `agents/openai.yaml`.
+Arguments are interpreted from the user's prompt. Generated bundles follow Skill overwrite
+protection; Command/Skill batch name collisions fail before writes unless `--overwrite` is set.
+Sub-agents consume `model: inherit` by omitting the model override, and boolean `readonly: true`
+adds instructions prohibiting file changes. This is behavioral intent: sub-agents inherit the
+parent session's permissions, as described in the [official subagent guide](https://developers.openai.com/codex/subagents).
 
 ### Tabnine (IDE Agent / CLI)
 

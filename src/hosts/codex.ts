@@ -2,6 +2,9 @@ import { editTomlMcpConfig } from './mcp-config.js';
 import { readTextOrNull } from '../utils/config.js';
 import { stringify } from 'smol-toml';
 import { z } from 'zod';
+import yaml from 'yaml';
+import { splitFrontmatter } from '../utils/frontmatter.js';
+import { applyHostHints } from './sub-agent.js';
 import {
   flag, text, strings, stringMap, seconds,
   standardMcpServer, rejectLegacySse,
@@ -19,17 +22,33 @@ import {
 } from './types.js';
 import { skill, file, prompt, mcp, userPaths } from './user-assets.js';
 
-const NOT_SUPPORTED = (reason: string): AssetCapability => ({
-  supported: false,
-  reason,
-});
-
 export class CodexAdapter implements HostAdapter {
   readonly id = HostId.Codex;
   readonly selectionPriority = 6;
   readonly displayName = 'Codex CLI';
   readonly detection = {
     paths: ['.codex/'],
+  };
+  readonly commandToSkill = (content: string, assetName: string) => {
+    const name = z.string().trim().min(1).max(64).regex(/^[^\r\n]+$/).parse(path.basename(assetName));
+    const { metadata, body } = splitFrontmatter(content);
+    const options = z.strictObject({
+      description: z.string().trim().min(1).max(1024).optional(),
+      'argument-hint': z.string().trim().min(1).optional(),
+    }).parse(applyHostHints(metadata, this.id));
+    if (!body.trim()) throw new Error('Codex command instructions must be nonempty');
+    const invocation = '$' + name;
+    return {
+      invocation,
+      files: {
+        'SKILL.md': '---\n' + yaml.stringify({ name,
+          description: options.description ?? 'Run the ' + name + ' command workflow when explicitly requested.',
+        }) + '---\n\nInvoke with ' + invocation + '. Text after the invocation supplies command arguments ' +
+          '($ARGUMENTS and $1, $2, ...). The original /' + name + ' syntax below refers to this skill.\n\n' +
+          (options['argument-hint'] ? 'Argument hint: ' + options['argument-hint'] + '\n\n' : '') + body,
+        'agents/openai.yaml': 'policy:\n  allow_implicit_invocation: false\n',
+      },
+    };
   };
   readonly mcp: McpAdapter = {
     editConfig: (current, file, name, server, overwrite) =>
@@ -95,11 +114,13 @@ export class CodexAdapter implements HostAdapter {
       !processed.description.trim()
     )
       throw new Error('A nonempty sub-agent description is required');
+    const { readonly: readOnly, model, ...native } = processed;
+    if (readOnly !== undefined && typeof readOnly !== 'boolean')
+      throw new Error('Codex sub-agent readonly must be a boolean');
     const allowed = new Set([
       'name',
       'description',
       'developer_instructions',
-      'model',
       'model_provider',
       'model_reasoning_effort',
       'sandbox_mode',
@@ -107,7 +128,7 @@ export class CodexAdapter implements HostAdapter {
       'skills',
       'nickname_candidates',
     ]);
-    for (const key of Object.keys(processed))
+    for (const key of Object.keys(native))
       if (!allowed.has(key))
         throw new Error(
           'Codex sub-agent cannot represent field ' +
@@ -115,10 +136,12 @@ export class CodexAdapter implements HostAdapter {
           '; use host-specific hints',
         );
     const result: Record<string, unknown> = {
-      ...processed,
-      name: processed.name ?? path.basename(name),
-      developer_instructions: processed.developer_instructions ?? body,
+      ...native,
+      name: native.name ?? path.basename(name),
+      developer_instructions: native.developer_instructions ?? body,
     };
+    // Codex inherits the selected/default model when no override is present.
+    if (model !== undefined && model !== 'inherit') result.model = model;
     for (const key of [
       'name',
       'description',
@@ -126,6 +149,11 @@ export class CodexAdapter implements HostAdapter {
     ] as const)
       if (typeof result[key] !== 'string' || !result[key].trim())
         throw new Error('Codex requires nonempty ' + key);
+    // Custom agents inherit sandbox permissions from the parent session.
+    // Preserve read-only intent as instructions, not an ineffective sandbox override.
+    if (readOnly)
+      result.developer_instructions +=
+        '\n\nRead-only agent: Do not create, edit, delete, or otherwise modify files.';
     return stringify(result);
   };
 
@@ -155,9 +183,7 @@ export class CodexAdapter implements HostAdapter {
       entryFile: 'SKILL.md',
       writeStrategy: 'copy-file',
     },
-    command: NOT_SUPPORTED(
-      'Codex CLI does not support custom slash commands via files.',
-    ),
+    command: skill('.agents/skills/'),
     subAgent: {
       supported: true,
       installDir: '.codex/agents/',
@@ -173,6 +199,7 @@ export class CodexAdapter implements HostAdapter {
       mcp: mcp(path.join(root, 'config.toml'), 'mcp_servers'),
       prompt: prompt(path.join(root, 'AGENTS.md')),
       skill: skill(at('.agents/skills')),
+      command: skill(at('.agents/skills')),
       subAgent: file(path.join(root, 'agents'), '.toml'),
     };
   };

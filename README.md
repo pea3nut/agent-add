@@ -44,7 +44,7 @@ Install into the current project without `--global`.
 | <img src="https://www.google.com/s2/favicons?domain=trae.ai&sz=32" width="16"> Trae | ✅ | ✅ | ✅ | ❌ | ❌ |
 | <img src="https://www.google.com/s2/favicons?domain=qwen.ai&sz=32" width="16"> Qwen Code | ✅ | ✅ | ✅ | ✅ | ✅ |
 | <img src="https://www.google.com/s2/favicons?domain=github.com&sz=32" width="16"> GitHub Copilot | ✅ | ✅ | ✅ | ✅ | ✅ |
-| <img src="https://www.google.com/s2/favicons?domain=openai.com&sz=32" width="16"> Codex CLI | ✅ | ✅ | ✅ | ❌ | ✅ |
+| <img src="https://www.google.com/s2/favicons?domain=openai.com&sz=32" width="16"> Codex CLI | ✅ | ✅ | ✅ | ↪ | ✅ |
 | <img src="https://www.google.com/s2/favicons?domain=windsurf.com&sz=32" width="16"> Windsurf (legacy Cascade) | ❌ | ✅ | ✅ | ✅ | ❌ |
 | <img src="https://www.google.com/s2/favicons?domain=gemini.google.com&sz=32" width="16"> Gemini CLI | ✅ | ✅ | ✅ | ✅ | ✅ |
 | <img src="https://www.google.com/s2/favicons?domain=kimi.ai&sz=32" width="16"> Kimi Code | ❌ | ✅ | ✅ | ❌ | ❌ |
@@ -75,7 +75,7 @@ Install for the current OS user, independently of the current project.
 | <img src="https://www.google.com/s2/favicons?domain=trae.ai&sz=32" width="16"> Trae | ❌ | ❌ | ✅ | ❌ | ❌ |
 | <img src="https://www.google.com/s2/favicons?domain=qwen.ai&sz=32" width="16"> Qwen Code | ✅ | ❌ | ✅ | ✅ | ✅ |
 | <img src="https://www.google.com/s2/favicons?domain=github.com&sz=32" width="16"> GitHub Copilot (VS Code) | ❌ | ❌ | ✅ | ❌ | ✅ |
-| <img src="https://www.google.com/s2/favicons?domain=openai.com&sz=32" width="16"> Codex CLI | ✅ | ✅ | ✅ | ❌ | ✅ |
+| <img src="https://www.google.com/s2/favicons?domain=openai.com&sz=32" width="16"> Codex CLI | ✅ | ✅ | ✅ | ↪ | ✅ |
 | <img src="https://www.google.com/s2/favicons?domain=windsurf.com&sz=32" width="16"> Windsurf (legacy Cascade) | ❌ | ❌ | ❌ | ✅ | ❌ |
 | <img src="https://www.google.com/s2/favicons?domain=gemini.google.com&sz=32" width="16"> Gemini CLI | ✅ | ✅ | ✅ | ✅ | ✅ |
 | <img src="https://www.google.com/s2/favicons?domain=kimi.ai&sz=32" width="16"> Kimi Code | ✅ | ❌ | ✅ | ❌ | ❌ |
@@ -96,6 +96,7 @@ Install for the current OS user, independently of the current project.
 | <img src="https://www.google.com/s2/favicons?domain=ampcode.com&sz=32" width="16"> Amp CLI | ✅ | ✅ | ✅ | ❌ | ❌ |
 
 ✅ / ❌ = installable / unavailable through agent-add in that scope. Claude Desktop requires macOS or Windows.
+↪ = Command converted into a manually invoked Skill; use `$<name>` or `/skills` in Codex.
 
 ---
 
@@ -386,7 +387,9 @@ Installed to the host's commands directory (e.g. `.cursor/commands/code-review.m
 
 For Gemini CLI, the Markdown body is serialized as the `prompt` string in
 `.gemini/commands/<name>.toml`. An optional frontmatter `description` string is
-preserved; other frontmatter fields are omitted. Other hosts keep the original Markdown.
+preserved; other frontmatter fields are omitted. Codex converts Commands into
+explicitly invoked Skills; see the [host reference](src/hosts/README.md#codex-cli).
+Other hosts keep the original Markdown.
 
 ### Sub-agent File
 

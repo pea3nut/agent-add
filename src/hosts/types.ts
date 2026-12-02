@@ -104,6 +104,9 @@ export interface HostAdapter {
   readonly mcp?: McpAdapter;
   readonly serializeSubAgent?: (content: SubAgentContent, name: string) => string;
   readonly serializeCommand?: (content: string) => string;
+  readonly commandToSkill?: (content: string, name: string) => {
+    files: Record<string, string>; invocation: string;
+  };
   readonly registerPrompt?: (
     host: HostAdapter,
     target: string,
