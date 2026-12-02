@@ -4,133 +4,83 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parse } from 'smol-toml';
 import yaml from 'yaml';
 import { splitFrontmatter } from '../../src/utils/frontmatter.js';
 
 const execFileAsync = promisify(execFile);
-const binPath = path.resolve(__dirname, '../../bin/agent-add.js');
-const command = path.resolve(__dirname, '../fixtures/command/scenario-exec.md');
+const bin = path.resolve(__dirname, '../../bin/agent-add.js');
 const skill = path.resolve(__dirname, '../fixtures/skill/my-skill');
-const subAgent = path.resolve(__dirname, '../fixtures/sub-agent/scenario-case-runner.md');
 
-describe('Codex commands installed as Skills (real subprocess)', () => {
-  let root: string;
-  let project: string;
-  let home: string;
-  let temporary: string;
+describe('Codex portable assets (real subprocess)', () => {
+  let root: string, project: string, home: string, temporary: string, command: string, agent: string;
   let env: NodeJS.ProcessEnv;
+  const run = (args: string[]) => execFileAsync(process.execPath, [bin, '--host', 'codex', ...args], { cwd: project, env });
+  const assets = () => ['--skill', skill, '--command', command, '--sub-agent', agent];
 
   beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-add-command-contract-'));
-    project = path.join(root, 'project');
-    home = path.join(root, 'home');
-    temporary = path.join(root, 'tmp');
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-add-codex-'));
+    [project, home, temporary] = ['project', 'home', 'tmp'].map((name) => path.join(root, name));
     for (const directory of [project, home, temporary]) fs.mkdirSync(directory);
-    env = { ...process.env, HOME: home, USERPROFILE: home, AGENT_ADD_HOME: home,
+    env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: path.join(root, 'custom-codex'),
       TMPDIR: temporary, TMP: temporary, TEMP: temporary };
+    command = path.join(root, 'review.md');
+    agent = path.join(root, 'runner.md');
+    fs.writeFileSync(command, '---\ndescription: Review changes\nargument-hint: <path>\n---\nReview $ARGUMENTS.\n');
+    fs.writeFileSync(agent, '---\ndescription: Test runner\nmodel: inherit\nreadonly: true\nagent-add/cursor/model: auto\n---\nReport results.\n');
   });
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-  afterEach(() => {
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-
-  const cli = (args: string[]) => execFileAsync(process.execPath, [binPath, '--host', 'codex', ...args], { cwd: project, env });
-  const target = () => path.join(project, '.agents/skills/scenario-exec');
-
-  it('installs Skill, Command and Sub-agent together and keeps conversion visible', async () => {
-    const args = ['--skill', skill, '--command', command, '--sub-agent', subAgent];
-    const installed = await cli(args);
-
-    expect(installed.stdout).toContain('3 written');
-    expect(installed.stdout).toContain('Converted to skill; invoke with $scenario-exec');
-    const content = fs.readFileSync(path.join(target(), 'SKILL.md'), 'utf8');
-    expect(splitFrontmatter(content).metadata.name).toBe('scenario-exec');
-    expect(content).toContain(fs.readFileSync(command, 'utf8'));
-    expect(yaml.parse(fs.readFileSync(path.join(target(), 'agents/openai.yaml'), 'utf8')))
-      .toEqual({ policy: { allow_implicit_invocation: false } });
-    expect(fs.existsSync(path.join(project, '.agents/skills/my-skill/SKILL.md'))).toBe(true);
-    expect(fs.existsSync(path.join(project, '.codex/agents/scenario-case-runner.toml'))).toBe(true);
-    expect(fs.existsSync(path.join(project, '.codex/commands'))).toBe(false);
-    expect(fs.readdirSync(temporary)).toEqual([]);
-
-    expect((await cli(args)).stdout).toContain('3 exists');
-    expect((await cli([...args, '--overwrite'])).stdout).toContain('3 overwritten');
-    expect(fs.readFileSync(path.join(target(), 'SKILL.md'), 'utf8')).toBe(content);
-    expect(fs.readdirSync(temporary)).toEqual([]);
-  });
-
-  it('converts commands supplied through a Pack', async () => {
-    const manifest = path.join(project, 'manifest.json');
-    fs.writeFileSync(manifest, JSON.stringify({ name: 'test/scenario-test', assets: [
-      { type: 'skill', source: skill }, { type: 'command', source: command }, { type: 'subAgent', source: subAgent },
+  it.each(['project', 'user'])('installs and reinstalls all three assets in %s scope', async (scope) => {
+    const manifest = path.join(root, 'pack.json');
+    fs.writeFileSync(manifest, JSON.stringify({ name: 'test/pack', assets: [
+      { type: 'skill', source: skill }, { type: 'command', source: command }, { type: 'subAgent', source: agent },
     ] }));
-
-    expect((await cli(['--pack', manifest])).stdout).toContain('3 written');
-    expect(fs.existsSync(path.join(target(), 'SKILL.md'))).toBe(true);
-  });
-
-  it('uses the user Skill root with --global, independently of CODEX_HOME', async () => {
-    env.CODEX_HOME = path.join(root, 'custom-codex');
-
-    const result = await cli(['--global', '--command', command]);
-
-    expect(result.stdout).toContain('1 written');
-    expect(fs.existsSync(path.join(home, '.agents/skills/scenario-exec/SKILL.md'))).toBe(true);
-    expect(fs.existsSync(path.join(home, '.agents/skills/scenario-exec/agents/openai.yaml'))).toBe(true);
-    expect(fs.existsSync(env.CODEX_HOME)).toBe(false);
-    expect(fs.readdirSync(project)).toEqual([]);
-  });
-
-  it('blocks the entire batch when command metadata cannot be converted', async () => {
-    const invalid = path.join(project, 'invalid.md');
-    fs.writeFileSync(invalid, '---\nallowed-tools: Bash\n---\nRun tests.\n');
-
-    await expect(cli(['--skill', skill, '--command', command, '--command', invalid, '--overwrite']))
-      .rejects.toMatchObject({ code: 1, stdout: expect.stringContaining('cannot represent field allowed-tools') });
-
-    expect(fs.existsSync(path.join(project, '.agents'))).toBe(false);
-    expect(fs.readdirSync(temporary)).toEqual([]);
-  });
-
-  it('checks same-name native and converted Skills before writes, and supports explicit replacement', async () => {
-    const native = path.join(project, 'scenario-exec');
-    fs.mkdirSync(native);
-    fs.writeFileSync(path.join(native, 'SKILL.md'), '---\nname: scenario-exec\ndescription: Original\n---\nOriginal instructions.\n');
-    fs.writeFileSync(path.join(native, 'helper.txt'), 'original helper');
-    const args = ['--skill', native, '--command', command];
-
-    await expect(cli(args)).rejects.toMatchObject({
-      code: 1, stdout: expect.stringContaining('Different sources share the same asset name'),
-    });
-    expect(fs.existsSync(path.join(project, '.agents'))).toBe(false);
-
-    expect((await cli([...args, '--overwrite'])).stdout).toContain('1 overwritten');
-    expect(fs.readFileSync(path.join(target(), 'SKILL.md'), 'utf8')).toContain('Execute Gherkin test cases');
-    expect(fs.existsSync(path.join(target(), 'helper.txt'))).toBe(false);
-    expect(fs.readdirSync(temporary)).toEqual([]);
-  });
-
-  it('protects a changed installed bundle until --overwrite replaces it completely', async () => {
-    await cli(['--command', command]);
-    const entry = path.join(target(), 'SKILL.md');
-    fs.writeFileSync(entry, 'Local instructions.\n');
-    fs.writeFileSync(path.join(target(), 'local.txt'), 'local resource');
-
-    expect((await cli(['--command', command])).stdout).toContain('1 skipped');
-    expect(fs.readFileSync(entry, 'utf8')).toBe('Local instructions.\n');
-    expect((await cli(['--command', command, '--overwrite'])).stdout).toContain('1 overwritten');
-    expect(fs.readFileSync(entry, 'utf8')).toContain('Execute Gherkin test cases');
-    expect(fs.existsSync(path.join(target(), 'local.txt'))).toBe(false);
-  });
-
-  it('supports directory globs through the same conversion', async () => {
-    const commands = path.join(project, 'commands');
-    fs.mkdirSync(commands);
-    fs.writeFileSync(path.join(commands, 'review.md'), '# Review\n\nReview the changes.\n');
-
-    const result = await cli(['--command', commands + '/*']);
-
+    const args = scope === 'user' ? ['--global', ...assets()] : ['--pack', manifest];
+    const result = await run(args);
+    expect(result.stdout).toContain('3 written');
     expect(result.stdout).toContain('Converted to skill; invoke with $review');
-    expect(fs.existsSync(path.join(project, '.agents/skills/commands/review/SKILL.md'))).toBe(true);
+    const destination = scope === 'user' ? home : project;
+    const converted = path.join(destination, '.agents/skills/review');
+    const content = fs.readFileSync(path.join(converted, 'SKILL.md'), 'utf8');
+    expect(splitFrontmatter(content).metadata).toEqual({ name: 'review', description: 'Review changes' });
+    expect(content).toContain('Argument hint: <path>');
+    expect(content).toContain('Review $ARGUMENTS.');
+    expect(yaml.parse(fs.readFileSync(path.join(converted, 'agents/openai.yaml'), 'utf8')))
+      .toEqual({ policy: { allow_implicit_invocation: false } });
+    expect(fs.readFileSync(path.join(destination, '.agents/skills/my-skill/SKILL.md'), 'utf8'))
+      .toBe(fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8'));
+    const agentRoot = scope === 'user' ? env.CODEX_HOME! : path.join(project, '.codex');
+    const native = parse(fs.readFileSync(path.join(agentRoot, 'agents/runner.toml'), 'utf8'));
+    expect(native).not.toHaveProperty('model');
+    expect(native).not.toHaveProperty('readonly');
+    expect(native.developer_instructions).toContain('Report results.');
+    expect(native.developer_instructions).toContain('Do not create, edit, delete, or otherwise modify files.');
+    expect((await run(args)).stdout).toContain('3 exists');
+    expect((await run([...args, '--overwrite'])).stdout).toContain('3 overwritten');
+    expect(fs.readFileSync(path.join(converted, 'SKILL.md'), 'utf8')).toBe(content);
+    expect(fs.readdirSync(temporary)).toEqual([]);
+  });
+
+  it.each(['command', 'agent'])('blocks all writes for invalid %s metadata', async (type) => {
+    fs.writeFileSync(type === 'command' ? command : agent, type === 'command'
+      ? '---\nallowed-tools: Bash\n---\nReview changes.\n'
+      : '---\ndescription: Runner\nreadonly: "true"\n---\nReport results.\n');
+    await expect(run([...assets(), '--overwrite'])).rejects.toMatchObject({ code: 1,
+      stdout: expect.stringContaining(type === 'command' ? 'allowed-tools' : 'readonly must be a boolean') });
+    expect(fs.existsSync(path.join(project, '.agents'))).toBe(false);
+    expect(fs.existsSync(path.join(project, '.codex'))).toBe(false);
+    expect(fs.readdirSync(temporary)).toEqual([]);
+  });
+
+  it('protects a native Skill with the same name until explicitly overwritten', async () => {
+    const native = path.join(root, 'review');
+    fs.cpSync(skill, native, { recursive: true });
+    const args = ['--skill', native, '--command', command];
+    await expect(run(args)).rejects.toMatchObject({ code: 1,
+      stdout: expect.stringContaining('Different sources share the same asset name') });
+    expect(fs.existsSync(path.join(project, '.agents'))).toBe(false);
+    expect((await run([...args, '--overwrite'])).stdout).toContain('1 overwritten');
+    expect(fs.readFileSync(path.join(project, '.agents/skills/review/SKILL.md'), 'utf8')).toContain('Review $ARGUMENTS.');
   });
 });

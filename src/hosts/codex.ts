@@ -2,6 +2,9 @@ import { editTomlMcpConfig } from './mcp-config.js';
 import { readTextOrNull } from '../utils/config.js';
 import { stringify } from 'smol-toml';
 import { z } from 'zod';
+import yaml from 'yaml';
+import { splitFrontmatter } from '../utils/frontmatter.js';
+import { applyHostHints } from './sub-agent.js';
 import {
   flag, text, strings, stringMap, seconds,
   standardMcpServer, rejectLegacySse,
@@ -18,7 +21,6 @@ import {
   type UserAssets,
 } from './types.js';
 import { skill, file, prompt, mcp, userPaths } from './user-assets.js';
-import { codexCommandToSkill } from './codex-command.js';
 
 export class CodexAdapter implements HostAdapter {
   readonly id = HostId.Codex;
@@ -27,7 +29,27 @@ export class CodexAdapter implements HostAdapter {
   readonly detection = {
     paths: ['.codex/'],
   };
-  readonly commandToSkill = codexCommandToSkill;
+  readonly commandToSkill = (content: string, assetName: string) => {
+    const name = z.string().trim().min(1).max(64).regex(/^[^\r\n]+$/).parse(path.basename(assetName));
+    const { metadata, body } = splitFrontmatter(content);
+    const options = z.strictObject({
+      description: z.string().trim().min(1).max(1024).optional(),
+      'argument-hint': z.string().trim().min(1).optional(),
+    }).parse(applyHostHints(metadata, this.id));
+    if (!body.trim()) throw new Error('Codex command instructions must be nonempty');
+    const invocation = '$' + name;
+    return {
+      invocation,
+      files: {
+        'SKILL.md': '---\n' + yaml.stringify({ name,
+          description: options.description ?? 'Run the ' + name + ' command workflow when explicitly requested.',
+        }) + '---\n\nInvoke with ' + invocation + '. Text after the invocation supplies command arguments ' +
+          '($ARGUMENTS and $1, $2, ...). The original /' + name + ' syntax below refers to this skill.\n\n' +
+          (options['argument-hint'] ? 'Argument hint: ' + options['argument-hint'] + '\n\n' : '') + body,
+        'agents/openai.yaml': 'policy:\n  allow_implicit_invocation: false\n',
+      },
+    };
+  };
   readonly mcp: McpAdapter = {
     editConfig: (current, file, name, server, overwrite) =>
       editTomlMcpConfig(current, file, name, server, 'table', this.displayName, overwrite),
